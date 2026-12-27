@@ -2,6 +2,7 @@
 import * as A from './art.js';
 import { createGame, cellsOf, PIECES, COLS, ROWS } from './logic.js';
 import * as snd from './sound.js';
+import * as rank from './rank.js';
 
 const { PEARL, TINT, BG, KR, LA, text, path, fill, line, circle, band, star, crane, ridge, moon, pine, bamboo, deer, corner, taper, fretBorder } = A;
 const W = 360, H = 640, S = 28, BX = 26, BY = 92, TAU = Math.PI * 2;
@@ -115,13 +116,53 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* 저장이 막힌 브라우저 */ } },
 };
-let screen = 'title';                                        // title | how | play | pause | over
+let screen = 'title';                                        // title | how | rank | play | pause | over
 let game = null, best = Number(store.get('joonstack.najeon.best')) || 0, newBest = false, overAt = 0;
 let shards = [], popup = null, shake = 0;
 snd.setMuted(store.get('joonstack.muted') === '1');
 
+// ---- 랭킹: 판마다 받는 표, 등록 결과, 순위표
+let ticket = Promise.resolve(null), myRank = 0, board = null, boardError = false, boardFrom = 'title';
+const form = document.getElementById('entry'), nameInput = document.getElementById('name'), notice = document.getElementById('notice');
+const sendButton = form.querySelector('[type=submit]');
+const canRegister = () => rank.enabled && screen === 'over' && !myRank && game.score > 0;
+
+function openForm() {
+  nameInput.value = store.get('joonstack.name') || '';
+  notice.textContent = '';
+  form.hidden = false;
+  nameInput.focus();
+}
+const closeForm = () => { form.hidden = true; nameInput.blur(); };
+document.getElementById('cancel').addEventListener('click', closeForm);
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const run = game;
+  sendButton.disabled = true;
+  notice.textContent = '등록하는 중';
+  try {
+    const token = await ticket;
+    if (!token) throw new Error('offline');
+    const done = await rank.submit({ token, name: nameInput.value, score: run.score, lines: run.lines });
+    if (run !== game) return;
+    store.set('joonstack.name', nameInput.value.trim());
+    myRank = done.rank; board = done.top; boardError = false; boardFrom = 'over';
+    closeForm(); screen = 'rank';
+  } catch (err) {
+    notice.textContent = {
+      name: '2~8글자의 한글·영문·숫자로 적어 주세요', expired: '이 판은 더 등록할 수 없어요', score: '이 점수는 등록할 수 없어요',
+    }[err.message] || '연결하지 못했어요. 잠시 뒤 다시 해 주세요';
+  } finally { sendButton.disabled = false; }
+});
+
+async function openBoard() {
+  boardFrom = screen; screen = 'rank'; board = null; boardError = false;
+  try { board = await rank.top(); } catch { boardError = true; }
+}
+
 function start() {
   game = createGame(); shards = []; popup = null; shake = 0; newBest = false;
+  myRank = 0; ticket = rank.begin();
   screen = 'play'; snd.sfx('start'); snd.startMusic();
 }
 function pause() { if (screen === 'play') { screen = 'pause'; snd.stopMusic(); held.clear(); } }
@@ -160,15 +201,23 @@ function handleEvents() {
 }
 
 // ---- 누르는 영역
+const titleLinks = () => (rank.enabled
+  ? [['how', 112, '하는 법'], ['board', 180, '랭킹'], ['sound', 248, snd.isMuted() ? '소리 끔' : '소리 켬']]
+  : [['how', 140, '하는 법'], ['sound', 220, snd.isMuted() ? '소리 끔' : '소리 켬']]);
+const overButtons = () => (rank.enabled
+  ? [canRegister() ? ['register', '랭킹 등록', 362] : ['board', '랭킹 보기', 362], ['retry', '다시 하기', 412], ['quit', '처음으로', 462]]
+  : [['retry', '다시 하기', 382], ['quit', '처음으로', 438]]);
 function hitAreas() {
   if (screen === 'title') return [
-    { id: 'start', x: 90, y: 548, w: 180, h: 56 }, { id: 'how', x: 100, y: 604, w: 78, h: 32 }, { id: 'sound', x: 182, y: 604, w: 78, h: 32 },
+    { id: 'start', x: 90, y: 548, w: 180, h: 56 },
+    ...titleLinks().map(([id, x]) => ({ id, x: x - 33, y: 604, w: 66, h: 32 })),
   ];
   if (screen === 'how') return [{ id: 'back', x: 90, y: 530, w: 180, h: 60 }];
   if (screen === 'pause') return [
     { id: 'resume', x: 90, y: 270, w: 180, h: 46 }, { id: 'sound', x: 90, y: 326, w: 180, h: 46 }, { id: 'quit', x: 90, y: 382, w: 180, h: 46 },
   ];
-  if (screen === 'over') return [{ id: 'retry', x: 90, y: 380, w: 180, h: 46 }, { id: 'quit', x: 90, y: 436, w: 180, h: 46 }];
+  if (screen === 'rank') return [{ id: 'leave', x: 90, y: 530, w: 180, h: 60 }];
+  if (screen === 'over') return overButtons().map(([id, , y]) => ({ id, x: 90, y: y - 2, w: 180, h: 46 }));
   return [
     ...PADS.map((id, i) => ({ id, x: PAD_X(i) - 34, y: 544, w: 68, h: 96 })),   // 넉넉하게
     { id: 'pause', x: 284, y: 498, w: 50, h: 44 },
@@ -181,6 +230,9 @@ function press(id) {
   if (id === 'start' || id === 'retry') { if (id !== 'retry' || performance.now() - overAt > 600) start(); }
   else if (id === 'how') screen = 'how';
   else if (id === 'back') screen = 'title';
+  else if (id === 'board') openBoard();
+  else if (id === 'register') openForm();
+  else if (id === 'leave') screen = boardFrom;
   else if (id === 'sound') toggleSound();
   else if (id === 'pause') pause();
   else if (id === 'resume') resume();
@@ -193,7 +245,7 @@ function press(id) {
     else if (id === 'down') { game.softDrop(); held.set(id, 45); }
     else if (id === 'rotate') game.rotate();
   }
-  if (['how', 'back', 'sound', 'pause', 'resume', 'quit'].includes(id)) snd.sfx('menu');
+  if (['how', 'back', 'board', 'register', 'leave', 'sound', 'pause', 'resume', 'quit'].includes(id)) snd.sfx('menu');
 }
 
 const pointers = new Map();
@@ -214,9 +266,10 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'down', ArrowUp: 'rotate', ' ': 'drop' };
 addEventListener('keydown', (e) => {
+  if (!form.hidden) { if (e.key === 'Escape') closeForm(); return; }   // 닉네임을 적는 중
   if (e.repeat) return;
   snd.unlock();
-  if (e.key === 'Enter') press({ title: 'start', over: 'retry', pause: 'resume', how: 'back' }[screen]);
+  if (e.key === 'Enter') press({ title: 'start', over: 'retry', pause: 'resume', how: 'back', rank: 'leave' }[screen]);
   else if (e.key === 'p' || e.key === 'Escape') press(screen === 'pause' ? 'resume' : 'pause');
   else if (KEYS[e.key]) { e.preventDefault(); press(KEYS[e.key]); }
 });
@@ -255,9 +308,28 @@ function titleScreen() {
   whole(titleLayer);
   text(`최고 ${comma(best)}`, 224, 46, 11, KR, 1);             // 학 날개를 피해 오른쪽에
   pill(180, 556, 164, '시작하기');
-  text('하는 법', 140, 612, 11, KR, 2);
-  text(snd.isMuted() ? '소리 끔' : '소리 켬', 220, 612, 11, KR, 2);
-  g.beginPath(); g.moveTo(180, 606); g.lineTo(180, 618); line(PEARL, 0.8);
+  const links = titleLinks();
+  links.forEach(([, x, label], i) => {
+    text(label, x, 612, 11, KR, 2);
+    if (i) { const m = (x + links[i - 1][1]) / 2; g.beginPath(); g.moveTo(m, 606); g.lineTo(m, 618); line(PEARL, 0.8); }
+  });
+}
+
+function rankScreen() {
+  g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  g.strokeStyle = PEARL; g.lineWidth = 1.5; g.strokeRect(16, 16, 328, 608);
+  corners(16, 0.7);
+  text('랭킹', 180, 72, 26, KR, 8);
+  if (!board) text(boardError ? '연결하지 못했어요' : '불러오는 중', 180, 300, 15, KR, 1);
+  else if (!board.length) text('아직 기록이 없어요', 180, 300, 15, KR, 1);
+  else board.forEach((r, i) => {
+    const y = 110 + i * 20.5;
+    text(i + 1, 70, y, 13, LA);
+    text(r.name, 96, y, 14, KR, 1, PEARL, 'left');
+    text(comma(r.score), 302, y, 14, LA, 1, PEARL, 'right');
+  });
+  if (boardFrom === 'over' && myRank) text(`내 순위 ${myRank}위`, 180, 520, 13, KR, 2);
+  pill(180, 540, 164, '돌아가기');
 }
 
 function howScreen() {
@@ -327,6 +399,7 @@ function render() {
   g.setTransform(scale, 0, 0, scale, 0, 0);
   if (screen === 'title') titleScreen();
   else if (screen === 'how') howScreen();
+  else if (screen === 'rank') rankScreen();
   else {
     playScreen();
     if (screen === 'pause') {
@@ -339,8 +412,7 @@ function render() {
       text('점수', 180, 264, 11, KR, 4);
       text(comma(game.score), 180, 298, 34, LA, 1);
       text(newBest ? '새 기록' : `최고 ${comma(best)}`, 180, 338, 13, KR, 3);
-      pill(180, 382, 164, '다시 하기');
-      pill(180, 438, 164, '처음으로');
+      for (const [, label, y] of overButtons()) pill(180, y, 164, label);
     }
   }
 }

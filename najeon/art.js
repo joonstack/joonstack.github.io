@@ -51,7 +51,8 @@ export const KR = '"Batang","AppleMyungjo","Nanum Myeongjo","Noto Serif KR",seri
 export function text(s, x, y, size, font = KR, sp = 0, style = PEARL, align = 'center') {
   g.font = `${size}px ${font}`; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = style;
   const chars = [...String(s)], widths = chars.map((c) => g.measureText(c).width);
-  let cx = align === 'center' ? x - (widths.reduce((a, w) => a + w, 0) + sp * (chars.length - 1)) / 2 : x;
+  const total = widths.reduce((a, w) => a + w, 0) + sp * (chars.length - 1);
+  let cx = x - total * ({ center: 0.5, right: 1 }[align] ?? 0);
   chars.forEach((c, i) => { g.fillText(c, cx, y); cx += widths[i] + sp; });
 }
 const bez = (p, t) => { const u = 1 - t; return [0, 1].map((i) => u * u * u * p[0][i] + 3 * u * u * t * p[1][i] + 3 * u * t * t * p[2][i] + t * t * t * p[3][i]); };
