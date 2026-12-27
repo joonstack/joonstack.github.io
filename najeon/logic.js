@@ -16,7 +16,13 @@ export const PIECES = {
 export const turn = (m) => [...m[0]].map((_, c) => m.map((row) => row[c]).reverse().join(''));
 export const cellsOf = (p) => p.m.flatMap((row, j) => [...row].flatMap((v, i) => (v === '#' ? [[p.x + i, p.y + j]] : [])));
 
-export function createGame(rng = Math.random) {
+// 저장해 둔 판이 온전한지 확인한다
+const usable = (s) => s && Array.isArray(s.board) && s.board.length === ROWS && s.board.every((r) => Array.isArray(r) && r.length === COLS)
+  && PIECES[s.next] && (s.piece ? PIECES[s.piece.name] && Array.isArray(s.piece.m) : Array.isArray(s.clearing?.rows))
+  && ['score', 'lines', 'level', 'combo'].every((k) => Number.isInteger(s[k]));
+const SAVED = ['board', 'piece', 'next', 'score', 'lines', 'level', 'combo', 'clearing'];
+
+export function createGame(rng = Math.random, saved = null) {
   const g = {
     board: Array.from({ length: ROWS }, () => Array(COLS).fill(null)),
     piece: null, next: null, score: 0, lines: 0, level: 1, combo: 0,
@@ -133,6 +139,9 @@ export function createGame(rng = Math.random) {
     if ((fall += dt) >= g.fallMs()) { fall = 0; g.piece = { ...g.piece, y: g.piece.y + 1 }; }
   };
 
-  spawn();
+  g.save = () => structuredClone(Object.fromEntries(SAVED.map((k) => [k, g[k]])));
+
+  if (usable(saved)) for (const k of SAVED) g[k] = structuredClone(saved[k]);
+  else spawn();
   return g;
 }

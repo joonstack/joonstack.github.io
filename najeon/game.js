@@ -121,10 +121,37 @@ let game = null, best = Number(store.get('joonstack.najeon.best')) || 0, newBest
 let shards = [], popup = null, shake = 0;
 snd.setMuted(store.get('joonstack.muted') === '1');
 
+// ---- 하던 판: 휴대폰에 적어 두고 타이틀에서 이어 한다
+const SAVE = 'joonstack.najeon.save';
+let token = null;                                            // 이 판의 랭킹 표
+function readSave() {
+  try {
+    const s = JSON.parse(store.get(SAVE));
+    return s && createGame(Math.random, s.state).save().score === s.state.score ? s : null;
+  } catch { return null; }
+}
+let saved = readSave();
+function keep() {
+  if (!game || game.over || (screen !== 'play' && screen !== 'pause')) return;
+  saved = { state: game.save(), token };
+  store.set(SAVE, JSON.stringify(saved));
+}
+const forget = () => { saved = null; store.set(SAVE, ''); };
+function continueGame() {
+  if (!saved) return;
+  game = createGame(Math.random, saved.state); token = saved.token; ticket = Promise.resolve(token);
+  shards = []; popup = null; shake = 0; newBest = false; myRank = 0;
+  screen = 'play'; snd.sfx('start'); snd.startMusic();
+}
+addEventListener('pagehide', keep);
+
 // ---- 랭킹: 판마다 받는 표, 등록 결과, 순위표
 let ticket = Promise.resolve(null), myRank = 0, board = null, boardError = false, boardFrom = 'title';
 const form = document.getElementById('entry'), nameInput = document.getElementById('name'), notice = document.getElementById('notice');
 const sendButton = form.querySelector('[type=submit]');
+// 닉네임 주인을 가리는 이 기기만의 열쇠
+let deviceKey = store.get('joonstack.najeon.key');
+if (!deviceKey) { deviceKey = crypto.randomUUID?.() ?? Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join(''); store.set('joonstack.najeon.key', deviceKey); }
 const canRegister = () => rank.enabled && screen === 'over' && !myRank && game.score > 0;
 
 function openForm() {
@@ -143,14 +170,14 @@ form.addEventListener('submit', async (e) => {
   try {
     const token = await ticket;
     if (!token) throw new Error('offline');
-    const done = await rank.submit({ token, name: nameInput.value, score: run.score, lines: run.lines });
+    const done = await rank.submit({ token, name: nameInput.value, score: run.score, lines: run.lines, key: deviceKey });
     if (run !== game) return;
     store.set('joonstack.name', nameInput.value.trim());
     myRank = done.rank; board = done.top; boardError = false; boardFrom = 'over';
     closeForm(); screen = 'rank';
   } catch (err) {
     notice.textContent = {
-      name: '2~8글자의 한글·영문·숫자로 적어 주세요', expired: '이 판은 더 등록할 수 없어요', score: '이 점수는 등록할 수 없어요',
+      taken: '이미 사용 중인 닉네임이에요', name: '2~8글자의 한글·영문·숫자로 적어 주세요', expired: '이 판은 더 등록할 수 없어요', score: '이 점수는 등록할 수 없어요',
     }[err.message] || '연결하지 못했어요. 잠시 뒤 다시 해 주세요';
   } finally { sendButton.disabled = false; }
 });
@@ -162,12 +189,15 @@ async function openBoard() {
 
 function start() {
   game = createGame(); shards = []; popup = null; shake = 0; newBest = false;
-  myRank = 0; ticket = rank.begin();
+  myRank = 0; token = null; ticket = rank.begin();
   screen = 'play'; snd.sfx('start'); snd.startMusic();
+  forget(); keep();
+  const run = game;
+  ticket.then((t) => { if (run === game) { token = t; keep(); } });
 }
-function pause() { if (screen === 'play') { screen = 'pause'; snd.stopMusic(); held.clear(); } }
+function pause() { if (screen === 'play') { screen = 'pause'; snd.stopMusic(); held.clear(); keep(); } }
 function resume() { screen = 'play'; snd.startMusic(); }
-function toTitle() { screen = 'title'; snd.stopMusic(); }
+function toTitle() { keep(); screen = 'title'; snd.stopMusic(); }
 function toggleSound() { snd.setMuted(!snd.isMuted()); store.set('joonstack.muted', snd.isMuted() ? '1' : '0'); }
 
 const SHARD = ['#f4f1ec', '#cfe6e0', '#e3d3ea', '#cdd9ef', '#f0dccb'];
@@ -180,7 +210,8 @@ function burst(col, row, power = 1) {
 const say = (s) => { popup = { s, t: 1.1 }; };
 
 function handleEvents() {
-  for (const e of game.events.splice(0)) {
+  const events = game.events.splice(0);
+  for (const e of events) {
     if (e.type === 'lock') { snd.sfx('lock'); shake = Math.max(shake, 2); }
     else if (e.type === 'clear') {
       snd.sfx('clear', e.combo); shake = 4 + e.rows.length * 2;
@@ -193,10 +224,11 @@ function handleEvents() {
     } else if (e.type === 'bombReady') { snd.sfx('bombReady'); }
     else if (e.type === 'level') { snd.sfx('level'); say(`${e.level}단계`); }
     else if (e.type === 'over') {
-      snd.stopMusic(); snd.sfx('over');
+      snd.stopMusic(); snd.sfx('over'); forget();
       screen = 'over'; overAt = performance.now(); held.clear();
     }
   }
+  if (events.some((e) => ['lock', 'clear', 'blast'].includes(e.type))) keep();
   if (game.score > best) { best = game.score; newBest = true; store.set('joonstack.najeon.best', String(best)); }
 }
 
@@ -209,7 +241,9 @@ const overButtons = () => (rank.enabled
   : [['retry', '다시 하기', 382], ['quit', '처음으로', 438]]);
 function hitAreas() {
   if (screen === 'title') return [
-    { id: 'start', x: 90, y: 548, w: 180, h: 56 },
+    ...(saved
+      ? [{ id: 'continue', x: 68, y: 548, w: 108, h: 56 }, { id: 'start', x: 184, y: 548, w: 108, h: 56 }]
+      : [{ id: 'start', x: 90, y: 548, w: 180, h: 56 }]),
     ...titleLinks().map(([id, x]) => ({ id, x: x - 33, y: 604, w: 66, h: 32 })),
   ];
   if (screen === 'how') return [{ id: 'back', x: 90, y: 530, w: 180, h: 60 }];
@@ -228,6 +262,7 @@ const held = new Map();                                      // 누르고 있는
 function press(id) {
   if (!id) return;
   if (id === 'start' || id === 'retry') { if (id !== 'retry' || performance.now() - overAt > 600) start(); }
+  else if (id === 'continue') continueGame();
   else if (id === 'how') screen = 'how';
   else if (id === 'back') screen = 'title';
   else if (id === 'board') openBoard();
@@ -269,7 +304,7 @@ addEventListener('keydown', (e) => {
   if (!form.hidden) { if (e.key === 'Escape') closeForm(); return; }   // 닉네임을 적는 중
   if (e.repeat) return;
   snd.unlock();
-  if (e.key === 'Enter') press({ title: 'start', over: 'retry', pause: 'resume', how: 'back', rank: 'leave' }[screen]);
+  if (e.key === 'Enter') press({ title: saved ? 'continue' : 'start', over: 'retry', pause: 'resume', how: 'back', rank: 'leave' }[screen]);
   else if (e.key === 'p' || e.key === 'Escape') press(screen === 'pause' ? 'resume' : 'pause');
   else if (KEYS[e.key]) { e.preventDefault(); press(KEYS[e.key]); }
 });
@@ -307,7 +342,8 @@ const comma = (n) => String(n).padStart(6, '0').replace(/(\d{3})$/, ',$1');
 function titleScreen() {
   whole(titleLayer);
   text(`최고 ${comma(best)}`, 224, 46, 11, KR, 1);             // 학 날개를 피해 오른쪽에
-  pill(180, 556, 164, '시작하기');
+  if (saved) { pill(122, 556, 108, '이어하기', 14); pill(238, 556, 108, '새로 하기', 14); }
+  else pill(180, 556, 164, '시작하기');
   const links = titleLinks();
   links.forEach(([, x, label], i) => {
     text(label, x, 612, 11, KR, 2);
