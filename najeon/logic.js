@@ -67,6 +67,14 @@ export function createGame(rng = Math.random) {
     g.piece = p; g.score += 1; fall = 0;
     return true;
   };
+  g.hardDrop = () => {                                     // 바닥까지 내리고 바로 굳힌다 (칸당 2점)
+    if (busy()) return false;
+    const p = g.ghost();
+    g.score += (p.y - g.piece.y) * 2;
+    g.piece = p;
+    lockPiece();
+    return true;
+  };
   g.ghost = () => {
     if (!g.piece) return null;
     let p = g.piece;

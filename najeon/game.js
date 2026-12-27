@@ -5,7 +5,8 @@ import * as snd from './sound.js';
 
 const { PEARL, TINT, BG, KR, LA, text, path, fill, line, circle, band, star, crane, ridge, moon, pine, bamboo, deer, corner, taper, fretBorder } = A;
 const W = 360, H = 640, S = 28, BX = 26, BY = 92, TAU = Math.PI * 2;
-const PAD_X = (i) => 56 + i * 82.5, PAD_Y = 578;
+const PAD_X = (i) => 44 + i * 68, PAD_Y = 578;
+const PADS = ['left', 'right', 'down', 'drop', 'rotate'];
 
 const canvas = document.getElementById('view');
 const ctx = canvas.getContext('2d');
@@ -69,11 +70,15 @@ function playArt() {
   corners(8, 0.28);
   circle(308, 520, 15); line(PEARL, 1); pauseBars(308, 520);
 
-  ['left', 'right', 'down', 'rotate'].forEach((id, i) => {
+  PADS.forEach((id, i) => {
     const cx = PAD_X(i);
-    circle(cx, PAD_Y, 32); line(PEARL, 2.6); circle(cx, PAD_Y, 27); line(PEARL, 0.6);
+    circle(cx, PAD_Y, 30); line(PEARL, 2.6); circle(cx, PAD_Y, 25); line(PEARL, 0.6);
     g.save(); g.translate(cx, PAD_Y); g.lineCap = g.lineJoin = 'round';
     if (id === 'rotate') { g.beginPath(); g.arc(0, 0, 10, -1.1, 4.4); line(PEARL, 3); path([[1, -16], [12, -9], [1, -4]]); fill(); }
+    else if (id === 'drop') {                                // 겹화살과 바닥선
+      for (const y of [-11, -2]) { g.beginPath(); g.moveTo(-10, y); g.lineTo(0, y + 8); g.lineTo(10, y); line(PEARL, 3.2); }
+      g.beginPath(); g.moveTo(-10, 13); g.lineTo(10, 13); line(PEARL, 3.2);
+    }
     else { g.rotate({ left: Math.PI, right: 0, down: Math.PI / 2 }[id]); g.beginPath(); g.moveTo(-4, -11); g.lineTo(8, 0); g.lineTo(-4, 11); line(PEARL, 3.6); }
     g.restore();
   });
@@ -165,7 +170,7 @@ function hitAreas() {
   ];
   if (screen === 'over') return [{ id: 'retry', x: 90, y: 380, w: 180, h: 46 }, { id: 'quit', x: 90, y: 436, w: 180, h: 46 }];
   return [
-    ...['left', 'right', 'down', 'rotate'].map((id, i) => ({ id, x: PAD_X(i) - 41, y: 544, w: 82, h: 96 })),   // 넉넉하게
+    ...PADS.map((id, i) => ({ id, x: PAD_X(i) - 34, y: 544, w: 68, h: 96 })),   // 넉넉하게
     { id: 'pause', x: 284, y: 498, w: 50, h: 44 },
   ];
 }
@@ -181,6 +186,7 @@ function press(id) {
   else if (id === 'resume') resume();
   else if (id === 'quit') toTitle();
   else if (screen === 'play') {
+    if (id === 'drop') { game.hardDrop(); return; }          // 소리는 굳을 때 난다
     snd.sfx(id);
     if (id === 'left') { game.move(-1); held.set(id, 170); }
     else if (id === 'right') { game.move(1); held.set(id, 170); }
@@ -206,7 +212,7 @@ addEventListener('pointerup', release);
 addEventListener('pointercancel', release);
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'down', ArrowUp: 'rotate', ' ': 'rotate' };
+const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'down', ArrowUp: 'rotate', ' ': 'drop' };
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
   snd.unlock();
@@ -259,13 +265,13 @@ function howScreen() {
   g.strokeStyle = PEARL; g.lineWidth = 1.5; g.strokeRect(16, 16, 328, 608);
   corners(16, 0.7);
   text('하는 법', 180, 110, 26, KR, 8);
-  const rows = [['◀  ▶', '옮기기'], ['▼', '빨리 내리기'], ['↻', '돌리기']];
+  const rows = [['◀  ▶', '옮기기'], ['▼', '빨리 내리기'], ['⤓', '한 번에 내리기'], ['↻', '돌리기']];
   rows.forEach(([key, what], i) => {
     text(key, 112, 180 + i * 36, 18, LA, 2);
     text(what, 172, 180 + i * 36, 15, KR, 2, PEARL, 'left');
   });
-  [['한 줄을 채우면 사라져요', 312], ['세 번 연속으로 지우면', 346], ['폭탄이 나와요', 378], ['맨 위까지 쌓이면 끝나요', 492]].forEach(([s, y]) => text(s, 180, y, 15, KR, 1));
-  bombBlock(164, 414, 32);
+  [['한 줄을 채우면 사라져요', 328], ['세 번 연속으로 지우면', 362], ['폭탄이 나와요', 394], ['맨 위까지 쌓이면 끝나요', 492]].forEach(([s, y]) => text(s, 180, y, 15, KR, 1));
+  bombBlock(164, 428, 32);
   pill(180, 540, 164, '돌아가기');
 }
 
@@ -295,9 +301,9 @@ function playScreen() {
   }
   g.restore();
 
-  for (const [id, i] of [['left', 0], ['right', 1], ['down', 2], ['rotate', 3]]) {          // 눌린 버튼은 밝게
+  for (const [i, id] of PADS.entries()) {                                                  // 눌린 버튼은 밝게
     if (!held.has(id) && ![...pointers.values()].includes(id)) continue;
-    circle(PAD_X(i), PAD_Y, 27); g.fillStyle = 'rgba(235,240,255,.22)'; g.fill();
+    circle(PAD_X(i), PAD_Y, 25); g.fillStyle = 'rgba(235,240,255,.22)'; g.fill();
   }
   for (const p of shards) {
     g.fillStyle = p.c;
