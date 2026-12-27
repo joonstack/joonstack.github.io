@@ -140,7 +140,7 @@ const forget = () => { saved = null; store.set(SAVE, ''); };
 function continueGame() {
   if (!saved) return;
   game = createGame(Math.random, saved.state); token = saved.token; ticket = Promise.resolve(token);
-  shards = []; popup = null; shake = 0; newBest = false; myRank = 0;
+  shards = []; popup = null; shake = 0; newBest = false; myRank = 0; sending = false; regNote = '';
   screen = 'play'; snd.sfx('start'); snd.startMusic();
 }
 addEventListener('pagehide', keep);
@@ -152,33 +152,67 @@ const sendButton = form.querySelector('[type=submit]');
 // 닉네임 주인을 가리는 이 기기만의 열쇠
 let deviceKey = store.get('joonstack.najeon.key');
 if (!deviceKey) { deviceKey = crypto.randomUUID?.() ?? Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join(''); store.set('joonstack.najeon.key', deviceKey); }
-const canRegister = () => rank.enabled && screen === 'over' && !myRank && game.score > 0;
+// 닉네임이 있으면 판이 끝날 때 저절로 등록하고, 없으면 처음 한 번만 직접 적는다
+const myName = () => store.get('joonstack.name') || '';
+let sending = false, regNote = '', renaming = false;
+const canRegister = () => rank.enabled && screen === 'over' && !myRank && !sending && game.score > 0;
+const WHY = {
+  taken: '이미 사용 중인 닉네임이에요', name: '2~8글자의 한글·영문·숫자로 적어 주세요', expired: '이 판은 더 등록할 수 없어요', score: '이 점수는 등록할 수 없어요',
+};
+const why = (err) => WHY[err.message] || '연결하지 못했어요. 잠시 뒤 다시 해 주세요';
 
-function openForm() {
-  nameInput.value = store.get('joonstack.name') || '';
+function openForm(rename = false) {
+  renaming = rename;
+  nameInput.value = myName();
   notice.textContent = '';
+  sendButton.textContent = rename ? '저장' : '등록';
   form.hidden = false;
   nameInput.focus();
 }
 const closeForm = () => { form.hidden = true; nameInput.blur(); };
 document.getElementById('cancel').addEventListener('click', closeForm);
+
+// 끝난 판의 점수를 보낸다. 그 사이 새 판을 시작했으면 화면은 건드리지 않고 false
+async function register(name) {
+  const run = game, issued = ticket;
+  sending = true; regNote = '랭킹 등록 중';
+  try {
+    const token = await issued;
+    if (!token) throw new Error('offline');
+    const done = await rank.submit({ token, name, score: run.score, lines: run.lines, key: deviceKey });
+    store.set('joonstack.name', name);
+    if (run !== game) return false;
+    myRank = done.rank; board = done.top; boardError = false; regNote = `내 순위 ${done.rank}위`;
+    return true;
+  } catch (err) {
+    if (run !== game) return false;
+    regNote = '등록 실패';
+    throw err;
+  } finally { if (run === game) sending = false; }
+}
+
+async function autoRegister() {
+  try { await register(myName()); } catch (err) {
+    // 이름이 문제라면 바로 다시 적게 한다. 연결 문제는 '랭킹 등록' 버튼으로 다시 보낸다
+    if (screen === 'over' && (err.message === 'taken' || err.message === 'name')) { openForm(); notice.textContent = why(err); }
+  }
+}
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const run = game;
+  const name = nameInput.value.trim();
+  if (renaming) {                                            // 주인 확인은 다음 등록 때 서버가 한다
+    if (!/^[가-힣ㄱ-ㅎa-zA-Z0-9 _-]{2,8}$/.test(name) || name.replace(/[ _-]/g, '').length < 2) { notice.textContent = WHY.name; return; }
+    store.set('joonstack.name', name);
+    closeForm();
+    return;
+  }
   sendButton.disabled = true;
   notice.textContent = '등록하는 중';
   try {
-    const token = await ticket;
-    if (!token) throw new Error('offline');
-    const done = await rank.submit({ token, name: nameInput.value, score: run.score, lines: run.lines, key: deviceKey });
-    if (run !== game) return;
-    store.set('joonstack.name', nameInput.value.trim());
-    myRank = done.rank; board = done.top; boardError = false; boardFrom = 'over';
-    closeForm(); screen = 'rank';
+    if (await register(name)) { boardFrom = 'over'; closeForm(); screen = 'rank'; }
   } catch (err) {
-    notice.textContent = {
-      taken: '이미 사용 중인 닉네임이에요', name: '2~8글자의 한글·영문·숫자로 적어 주세요', expired: '이 판은 더 등록할 수 없어요', score: '이 점수는 등록할 수 없어요',
-    }[err.message] || '연결하지 못했어요. 잠시 뒤 다시 해 주세요';
+    notice.textContent = why(err);
   } finally { sendButton.disabled = false; }
 });
 
@@ -189,7 +223,7 @@ async function openBoard() {
 
 function start() {
   game = createGame(); shards = []; popup = null; shake = 0; newBest = false;
-  myRank = 0; token = null; ticket = rank.begin();
+  myRank = 0; sending = false; regNote = ''; token = null; ticket = rank.begin();
   screen = 'play'; snd.sfx('start'); snd.startMusic();
   forget(); keep();
   const run = game;
@@ -226,6 +260,7 @@ function handleEvents() {
     else if (e.type === 'over') {
       snd.stopMusic(); snd.sfx('over'); forget();
       screen = 'over'; overAt = performance.now(); held.clear();
+      if (rank.enabled && game.score > 0 && myName()) autoRegister();
     }
   }
   if (events.some((e) => ['lock', 'clear', 'blast'].includes(e.type))) keep();
@@ -245,6 +280,7 @@ function hitAreas() {
       ? [{ id: 'continue', x: 68, y: 548, w: 108, h: 56 }, { id: 'start', x: 184, y: 548, w: 108, h: 56 }]
       : [{ id: 'start', x: 90, y: 548, w: 180, h: 56 }]),
     ...titleLinks().map(([id, x]) => ({ id, x: x - 33, y: 604, w: 66, h: 32 })),
+    ...(rank.enabled && myName() ? [{ id: 'rename', x: 154, y: 56, w: 140, h: 30 }] : []),
   ];
   if (screen === 'how') return [{ id: 'back', x: 90, y: 530, w: 180, h: 60 }];
   if (screen === 'pause') return [
@@ -267,6 +303,7 @@ function press(id) {
   else if (id === 'back') screen = 'title';
   else if (id === 'board') openBoard();
   else if (id === 'register') openForm();
+  else if (id === 'rename') openForm(true);
   else if (id === 'leave') screen = boardFrom;
   else if (id === 'sound') toggleSound();
   else if (id === 'pause') pause();
@@ -280,7 +317,7 @@ function press(id) {
     else if (id === 'down') { game.softDrop(); held.set(id, 45); }
     else if (id === 'rotate') game.rotate();
   }
-  if (['how', 'back', 'board', 'register', 'leave', 'sound', 'pause', 'resume', 'quit'].includes(id)) snd.sfx('menu');
+  if (['how', 'back', 'board', 'register', 'rename', 'leave', 'sound', 'pause', 'resume', 'quit'].includes(id)) snd.sfx('menu');
 }
 
 const pointers = new Map();
@@ -342,6 +379,7 @@ const comma = (n) => String(n).padStart(6, '0').replace(/(\d{3})$/, ',$1');
 function titleScreen() {
   whole(titleLayer);
   text(`최고 ${comma(best)}`, 224, 46, 11, KR, 1);             // 학 날개를 피해 오른쪽에
+  if (rank.enabled && myName()) text(`${myName()} · 바꾸기`, 224, 70, 11, KR, 1);
   if (saved) { pill(122, 556, 108, '이어하기', 14); pill(238, 556, 108, '새로 하기', 14); }
   else pill(180, 556, 164, '시작하기');
   const links = titleLinks();
@@ -447,7 +485,7 @@ function render() {
       veil('끝');
       text('점수', 180, 264, 11, KR, 4);
       text(comma(game.score), 180, 298, 34, LA, 1);
-      text(newBest ? '새 기록' : `최고 ${comma(best)}`, 180, 338, 13, KR, 3);
+      text([newBest ? '새 기록' : `최고 ${comma(best)}`, regNote].filter(Boolean).join(' · '), 180, 338, 13, KR, 1);
       for (const [, label, y] of overButtons()) pill(180, y, 164, label);
     }
   }
