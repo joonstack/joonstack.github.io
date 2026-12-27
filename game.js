@@ -112,8 +112,7 @@ const say = (s, color, shade) => { popup = { s, color, shade, t: 1 }; };
 
 function handleEvents() {
   for (const e of game.events.splice(0)) {
-    if (e.type === 'move' || e.type === 'rotate') snd.sfx(e.type);
-    else if (e.type === 'lock') { snd.sfx('lock'); shake = Math.max(shake, 1); }
+    if (e.type === 'lock') { snd.sfx('lock'); shake = Math.max(shake, 1); }
     else if (e.type === 'clear') {
       snd.sfx('clear', e.combo); shake = 2 + e.rows.length;
       for (const [row, cells] of e.cells) cells.forEach((k, col) => burst(col, row, k));
@@ -158,6 +157,8 @@ function hitAreas() {
 
 const held = new Map();                                     // 누르고 있는 조작: id -> 다음 반복까지 남은 ms
 function press(id) {
+  if (!id) return;
+  if (['left', 'right', 'down', 'rotate'].includes(id)) { if (screen === 'play') snd.sfx(id); }
   if (id === 'start' || id === 'retry') { if (id !== 'retry' || performance.now() - overAt > 600) start(); }
   else if (id === 'how') screen = 'how';
   else if (id === 'back') screen = 'title';
@@ -171,6 +172,7 @@ function press(id) {
     else if (id === 'down') { game.softDrop(); held.set(id, 45); }
     else if (id === 'rotate') game.rotate();
   }
+  if (['how', 'back', 'sound', 'pause', 'resume', 'quit'].includes(id)) snd.sfx('menu');
 }
 
 const pointers = new Map();
@@ -207,7 +209,8 @@ function update(dt) {
     for (const [id, left] of held) {
       let t = left - dt;
       if (t <= 0) {
-        if (id === 'left') game.move(-1); else if (id === 'right') game.move(1); else game.softDrop();
+        const moved = id === 'left' ? game.move(-1) : id === 'right' ? game.move(1) : game.softDrop();
+        if (moved) snd.sfx(id);
         t += id === 'down' ? 45 : 60;
       }
       held.set(id, t);
