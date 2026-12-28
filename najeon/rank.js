@@ -16,5 +16,6 @@ async function call(path, body) {
 }
 
 export const begin = () => (enabled ? call('/start', {}).then((d) => d.token, () => null) : Promise.resolve(null));
+export const claim = (name, key) => call('/name', { name, key });
 export const submit = (run) => call('/score', run);
 export const top = () => call('/top').then((d) => d.top);
