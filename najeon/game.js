@@ -390,7 +390,7 @@ function update(dt) {
 
 // ---- 화면
 const whole = (c) => g.drawImage(c, 0, 0, W, H);
-const comma = (n) => String(n).padStart(6, '0').replace(/(\d{3})$/, ',$1');
+const comma = (n) => String(n).padStart(6, '0').replace(/\B(?=(\d{3})+$)/g, ',');
 
 function titleScreen() {
   whole(titleLayer);
